@@ -1,0 +1,82 @@
+name: Notify Webhook
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+
+jobs:
+  send-push:
+    name: Send PUSH event
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare payload for PUSH
+        run: |
+          ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+          cat >payload.json <<EOF
+          {
+            "request_id": "${GITHUB_SHA}",
+            "author": "${{ github.actor }}",
+            "action": "PUSH",
+            "from_branch": "",
+            "to_branch": "${GITHUB_REF_NAME}",
+            "timestamp": "$ts"
+          }
+          EOF
+      - name: Post to webhook
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "WEBHOOK_URL secret is not set"; exit 1;
+          fi
+          curl -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data @payload.json
+
+  send-pr:
+    name: Send PULL_REQUEST or MERGE event
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Prepare payload for PR / MERGE
+        env:
+          ACTION: ${{ github.event.action }}
+          MERGED: ${{ github.event.pull_request.merged }}
+          HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          BASE_REF: ${{ github.event.pull_request.base.ref }}
+          PR_ID: ${{ github.event.pull_request.id }}
+          GITHUB_ACTOR: ${{ github.actor }}
+        run: |
+          # Decide whether this is a PULL_REQUEST or MERGE event
+          kind="PULL_REQUEST"
+          if [ "$ACTION" = "closed" ] && [ "$MERGED" = "true" ]; then
+            kind="MERGE"
+          fi
+
+          ts=$(date -u +"%Y-%m-%dT%H:%M:%SZ")
+
+          cat >payload.json <<EOF
+          {
+            "request_id": "$PR_ID",
+            "author": "$GITHUB_ACTOR",
+            "action": "$kind",
+            "from_branch": "$HEAD_REF",
+            "to_branch": "$BASE_REF",
+            "timestamp": "$ts"
+          }
+          EOF
+      - name: Post to webhook
+        env:
+          WEBHOOK_URL: ${{ secrets.WEBHOOK_URL }}
+        run: |
+          if [ -z "$WEBHOOK_URL" ]; then
+            echo "WEBHOOK_URL secret is not set"; exit 1;
+          fi
+          curl -X POST "$WEBHOOK_URL" \
+            -H "Content-Type: application/json" \
+            --data @payload.json
+
